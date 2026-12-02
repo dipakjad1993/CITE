@@ -33,9 +33,16 @@ jobs:
       - name: Ruff (critical rules only)
         run: ruff check --select E9,F63,F7,F82 .
 
-      - name: Mypy
-        continue-on-error: true
-        run: mypy --ignore-missing-imports intent_entity_platform
+      - name: Mypy (new typed modules)
+        run: >-
+          mypy --ignore-missing-imports
+          intent_entity_platform/constants.py
+          intent_entity_platform/utils/persistence.py
+          intent_entity_platform/utils/research.py
+          intent_entity_platform/utils/db_migrations.py
+          intent_entity_platform/utils/observability.py
+          intent_entity_platform/utils/jobs.py
+          intent_entity_platform/utils/calibration.py
 
       - name: Pip audit
         continue-on-error: true

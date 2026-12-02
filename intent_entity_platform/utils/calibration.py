@@ -12,10 +12,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-try:
-    from .persistence import _con
-except ImportError:
-    from persistence import _con
+from .persistence import _con
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS calibration_predictions(

@@ -7,10 +7,7 @@ after generation 1.
 from pathlib import Path
 from typing import List, Tuple
 
-try:
-    from .persistence import _con, _DB_PATH
-except ImportError:
-    from persistence import _con, _DB_PATH
+from .persistence import _con, _DB_PATH
 
 SCHEMA_VERSION = 1
 _META = "CREATE TABLE IF NOT EXISTS schema_meta(version INTEGER NOT NULL, applied REAL NOT NULL)"

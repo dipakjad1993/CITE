@@ -86,7 +86,7 @@ def configure_logging(level=None) -> logging.Logger:
                 handler.close()
         handler = logging.StreamHandler(sys.stderr)
         handler.setFormatter(JSONFormatter())
-        handler._observability_json = True
+        setattr(handler, "_observability_json", True)
         root.addHandler(handler)
         return root
 

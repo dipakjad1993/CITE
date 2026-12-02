@@ -195,7 +195,7 @@ def history_add(kind: str, key: str, payload: Dict[str, Any]) -> int:
             (kind, key[:240], json.dumps(payload, default=str)[:500_000],
              time.time()))
         con.commit()
-        return int(cur.lastrowid)
+        return int(cur.lastrowid or 0)
     finally:
         con.close()
 

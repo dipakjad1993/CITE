@@ -7,10 +7,7 @@ import traceback
 import uuid
 from typing import Any, Callable, Dict, List, Optional
 
-try:
-    from .persistence import _con
-except ImportError:
-    from persistence import _con
+from .persistence import _con
 
 QUEUED = "QUEUED"
 RUNNING = "RUNNING"

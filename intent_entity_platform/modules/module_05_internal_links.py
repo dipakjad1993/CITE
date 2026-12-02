@@ -29,7 +29,7 @@ class InternalLinkCannibalization:
         url_data = inputs.get("_url_data", None)
 
         cannibalization = self._detect_cannibalization(seed_phrase, primary_entity, existing_pages, gsc_data)
-        link_plan = self._generate_link_plan(seed_phrase, primary_entity, existing_pages)
+        link_plan = self._generate_link_plan(seed_phrase, primary_entity, existing_pages, inputs)
         page_authority = self._assess_page_authority(existing_pages, gsc_data)
         internal_link_graph = self._build_internal_link_graph(existing_pages)
         fresh_content_strategy = self._design_fresh_content_link_strategy(seed_phrase, existing_pages)
@@ -428,7 +428,8 @@ class InternalLinkCannibalization:
         }
         return strategies.get(risk, strategies["LOW"])
 
-    def _generate_link_plan(self, seed: str, entity: str, existing_pages: List[Dict]) -> Dict[str, Any]:
+    def _generate_link_plan(self, seed: str, entity: str, existing_pages: List[Dict],
+                            inputs: Dict[str, Any] = None) -> Dict[str, Any]:
         """Generate comprehensive internal linking plan."""
         if not existing_pages:
             return {
@@ -438,7 +439,7 @@ class InternalLinkCannibalization:
                 "link_equity_score": 0
             }
 
-        new_page_url = inputs.get("new_page_url", f"/{seed.lower().replace(' ', '-')}")
+        new_page_url = (inputs or {}).get("new_page_url", f"/{seed.lower().replace(' ', '-')}")
         link_plan = generate_internal_link_plan(existing_pages, f"{seed} {entity}", new_page_url)
 
         anchor_text_variations = self._generate_anchor_text_variations(seed, entity)

@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
-  title: Intent Entity Platform API
+  title: CITE API
   version: 3.0.0-enterprise
-  description: 22-module SEO+AEO+GEO analyzer. Live measurements labeled live_measurement; estimates labeled heuristic/cited_research.
+  description: 22-module SEO/AEO/GEO analyzer. live_measurement values come from this run; cited_research values come from data/research_claims.yml with source URLs and verification dates; heuristic estimates are labeled.
 servers:
   - url: http://127.0.0.1:5000
 paths:
@@ -20,12 +20,29 @@ paths:
           application/json:
             schema: {type: object}
       responses:
-        '200': {description: blueprint + module_results}
+        '200': {description: blueprint + module_results + intelligence_context}
   /api/analyze-url:
     post:
-      summary: Fetch URL (SSRF-guarded) then analyze
+      summary: Fetch URL (SSRF-guarded, IP-pinned) then analyze
       responses:
         '200': {description: analysis with _url_data}
+  /api/analyze_async:
+    post:
+      summary: Enqueue a 22-module run on the shared SQLite job queue
+      responses:
+        '202': {description: job_id + status_url}
+  /api/jobs:
+    get:
+      summary: List jobs for the current workspace
+      responses:
+        '200': {description: jobs}
+  /api/jobs/{job_id}:
+    get:
+      summary: Read job status/result
+      parameters:
+        - {name: job_id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: job}
   /api/score:
     post: {summary: Dual SEO+GEO content score, responses: {'200': {description: scores}}}
   /api/brief:
@@ -41,7 +58,7 @@ paths:
   /api/extractability:
     post: {summary: 40-60w answer-block validator, responses: {'200': {description: scores}}}
   /api/offsite_authority:
-    post: {summary: Wikipedia + mention graph, responses: {'200': {description: graph}}}
+    post: {summary: Wikipedia + mention graph + mention_coverage KPI, responses: {'200': {description: graph}}}
   /api/multimodal_audit:
     post: {summary: Video/alt/WebP audit, responses: {'200': {description: audit}}}
   /api/llm_test:
@@ -58,6 +75,22 @@ paths:
     post: {summary: PDF (narrative_only=1 slims appendix), responses: {'200': {description: pdf}}}
   /api/auth/status:
     get: {summary: Auth mode + workspaces, responses: {'200': {description: status}}}
+  /api/research/status:
+    get: {summary: Research registry freshness/verification, responses: {'200': {description: status}}}
+  /api/metrics:
+    get: {summary: Prometheus exposition of request/module metrics, responses: {'200': {description: text/plain}}}
+  /api/calibration/{module}:
+    get:
+      summary: Calibration model for a heuristic module
+      parameters:
+        - {name: module, in: path, required: true, schema: {type: string}}
+        - {name: score, in: query, required: false, schema: {type: number}}
+      responses:
+        '200': {description: calibrated score}
+  /api/calibration/prediction:
+    post: {summary: Record a heuristic prediction, responses: {'200': {description: prediction_id}}}
+  /api/calibration/outcome:
+    post: {summary: Record an observed outcome, responses: {'200': {description: ok}}}
   /api/docs:
     get: {summary: Swagger-style endpoint index, responses: {'200': {description: index}}}
   /api/mcp:

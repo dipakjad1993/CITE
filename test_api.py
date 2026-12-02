@@ -8,12 +8,19 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent))
 
 import server as srv
 from intent_entity_platform.utils import security as sec
 from intent_entity_platform.utils.content_scorer import score_content
 from intent_entity_platform.utils.gsc_quickwins import parse_gsc_csv, quick_wins
+
+
+@pytest.fixture(autouse=True)
+def _reset_volatile_state():
+    srv._pst.reset_volatile()
 
 
 def _client():
@@ -89,7 +96,7 @@ def test_otp_uses_secrets_and_single_use():
             r = c.post("/api/send_otp", json={"email": "a@example.com"})
             assert r.status_code == 200
             rb.assert_called_once()
-            assert srv._OTP_STORE["a@example.com"]["otp"] == "000042"
+            assert srv._pst.otp_get("a@example.com")["otp"] == "000042"
         m.assert_called_once()
     # wrong OTP consumes a try; correct OTP is single-use
     r = c.post("/api/verify_and_send_report",
@@ -100,7 +107,7 @@ def test_otp_uses_secrets_and_single_use():
         r = c.post("/api/verify_and_send_report",
                    json={"email": "a@example.com", "otp": "000042", "report": {"blueprint": {}}})
         assert r.status_code == 200
-        assert "a@example.com" not in srv._OTP_STORE  # single-use
+        assert srv._pst.otp_get("a@example.com") is None  # single-use
 
 
 def test_security_headers_present():

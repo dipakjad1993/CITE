@@ -1,7 +1,4 @@
-"""
-Main Engine - Orchestrates all 21 modules and generates the complete blueprint.
-Now fetches real competitor data for ALL modules to provide 100% real-time analysis.
-"""
+"""Main Engine - orchestrates all 22 CITE modules and generates the blueprint."""
 import json
 import time
 import ssl
@@ -9,10 +6,14 @@ import traceback
 from typing import Dict, Any, Optional
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from ..constants import (TOTAL_MODULES, INTELLIGENCE_CONTEXT_ID,
+                         RESEARCH_FRESHNESS_DAYS, PRODUCT_NAME, APP_VERSION)
 from .input_framework import InputFramework
 from .output_pipeline import OutputPipeline
 from .benchmarks import benchmark_for_score_key, score_level
 from .playbooks import get_playbook
+from ..utils import research as _research
+from ..utils.observability import metrics, timer, bind_context, reset_context
 from ..utils.web_data import (
     fetch_page, extract_page, web_search, search_wikidata,
     wayback_snapshots, fetch_headers, fetch_robots_txt, fetch_sitemap_url,
@@ -85,7 +86,7 @@ def _normalize_result(module_id: str, module_name: str, result: dict) -> dict:
 
 
 class PlatformEngine:
-    """Main engine that orchestrates all 21 analysis modules with real competitor data."""
+    """Main engine that orchestrates all 22 CITE analysis modules with live competitor data."""
 
     def __init__(self):
         self.modules = {
@@ -115,11 +116,23 @@ class PlatformEngine:
         self.output_pipeline = OutputPipeline()
 
     def run_analysis(self, framework: InputFramework, progress_callback=None) -> Dict[str, Any]:
-        """Run complete 21-module analysis pipeline with real competitor data."""
+        """Run the complete CITE pipeline with live competitor data."""
+        ctx_token = bind_context(analysis_id=getattr(framework, "session_id", ""))
+        metrics.inc("analysis_started_total")
         all_results = {}
         total_modules = len(self.modules)
         errors = {}
         analysis_start_time = datetime.now().isoformat()
+        try:
+            return self._run_analysis_impl(framework, progress_callback,
+                                           all_results, total_modules, errors,
+                                           analysis_start_time)
+        finally:
+            reset_context(ctx_token)
+
+    def _run_analysis_impl(self, framework, progress_callback, all_results,
+                           total_modules, errors, analysis_start_time):
+        """Implementation split out so context cleanup is guaranteed."""
 
         _sme_assets = framework.first_party.sme_assets
         _first_asset_author_name = _sme_assets[0].expert_name if _sme_assets and _sme_assets[0].expert_name else ""
@@ -243,60 +256,8 @@ class PlatformEngine:
                     outline_data = result
                 elif module_id in ("M04","M05","M06","M07","M08","M09","M10","M11",
                                    "M12","M13","M14","M15","M16","M17","M18","M19",
-                                   "M20","M21"):
-                    # Deferred to the parallel batch below (inputs frozen after M01..M03).
+                                   "M20","M21","M22"):
                     continue
-                elif module_id == "M04":
-                    result = module_instance.analyze(inputs, serp_data)
-                elif module_id == "M05":
-                    result = module_instance.analyze(inputs, serp_data)
-                elif module_id == "M06":
-                    result = module_instance.analyze(sample_text, framework.brand.do_not_say_terms + framework.brand.anti_trope_blacklist, inputs)
-                elif module_id == "M07":
-                    result = module_instance.analyze(sample_text, url_data=url_data)
-                elif module_id == "M08":
-                    result = module_instance.analyze(sample_text, outline_data, inputs)
-                elif module_id == "M09":
-                    result = module_instance.analyze(inputs)
-                elif module_id == "M10":
-                    html_content = inputs.get("html_content", "")
-                    if not html_content and url_data.get("raw_html"):
-                        html_content = url_data["raw_html"]
-                    elif not html_content:
-                        html_content = inputs.get("raw_html", "")
-                    result = module_instance.analyze(html_content, {"js_framework": framework.technical.js_framework, "render_mode": framework.technical.render_mode}, inputs)
-                elif module_id == "M11":
-                    queries = [inputs.get("seed_phrase", "")] + inputs.get("secondary_keywords", [])[:4]
-                    result = module_instance.analyze(sample_text, queries, inputs)
-                elif module_id == "M12":
-                    result = module_instance.analyze(sample_text, inputs.get("brand", {}), inputs)
-                elif module_id == "M13":
-                    result = module_instance.analyze(inputs, outline_data, serp_data.get("entity_graph", {}))
-                elif module_id == "M14":
-                    result = module_instance.analyze(sample_text, outline_data, inputs.get("audience", {}), inputs)
-                elif module_id == "M15":
-                    result = module_instance.analyze(inputs)
-                elif module_id == "M16":
-                    result = module_instance.analyze(inputs)
-                elif module_id == "M17":
-                    result = module_instance.analyze(inputs)
-                elif module_id == "M18":
-                    result = module_instance.analyze(inputs)
-                elif module_id == "M19":
-                    result = module_instance.analyze(inputs)
-                elif module_id == "M20":
-                    result = module_instance.analyze(inputs)
-                elif module_id == "M21":
-                    html_content = inputs.get("html_content", "")
-                    if not html_content and url_data.get("raw_html"):
-                        html_content = url_data["raw_html"]
-                    elif not html_content:
-                        html_content = inputs.get("raw_html", "")
-                    m21_inputs = dict(inputs)
-                    m21_inputs["html_content"] = html_content
-                    result = module_instance.analyze(m21_inputs)
-                else:
-                    result = {"module": module_id, "status": "not_implemented"}
                 all_results[module_id] = result
                 if progress_callback:
                     progress_callback(module_id, module_info["name"], "completed")
@@ -365,10 +326,19 @@ class PlatformEngine:
 
         _mids = ["M04","M05","M06","M07","M08","M09","M10","M11","M12","M13",
                  "M14","M15","M16","M17","M18","M19","M20","M21","M22"]
+
+        def _timed_run(fn, mid):
+            with timer("module_duration_ms", {"module": mid}):
+                result = fn(mid)
+            metrics.inc("module_completed_total", {"module": mid})
+            return result
+
         with ThreadPoolExecutor(max_workers=8) as _pool:
-            _fut = { _pool.submit(_run_mid, m): m for m in _mids }
+            _fut = { _pool.submit(_timed_run, _run_mid, m): m for m in _mids }
             for _f in as_completed(_fut):
                 mid, r, err = _f.result()
+                if err:
+                    metrics.inc("module_failed_total", {"module": mid})
                 all_results[mid] = r
                 if progress_callback:
                     try:
@@ -379,19 +349,30 @@ class PlatformEngine:
                 if err:
                     errors[mid] = err
 
-        # Deep-dive: enrich every module result with real competitive benchmarking
-        all_results = self._enrich_competitive_benchmarking(all_results, inputs, competitor_data, url_data)
+        all_results, competitive_benchmark = self._enrich_competitive_benchmarking(
+            all_results, inputs, competitor_data, url_data)
+        intelligence_context = self._build_intelligence_context(
+            inputs, competitor_data, url_data, competitive_benchmark, all_results)
+        inputs["intelligence_context"] = intelligence_context
+        self._log_calibration_predictions(all_results, getattr(framework, "session_id", ""))
+        for mr in all_results.values():
+            if isinstance(mr, dict):
+                mr["intelligence_context_id"] = INTELLIGENCE_CONTEXT_ID
 
         blueprint = self.output_pipeline.generate_blueprint(all_results, inputs)
         analysis_end_time = datetime.now().isoformat()
+        metrics.inc("analysis_completed_total")
 
         return {
+            "product": PRODUCT_NAME,
+            "version": APP_VERSION,
             "blueprint": blueprint,
             "module_results": all_results,
+            "intelligence_context": intelligence_context,
             "errors": errors,
             "modules_completed": len(self.modules) - len(errors),
             "modules_failed": len(errors),
-            "total_modules": len(self.modules),
+            "total_modules": TOTAL_MODULES,
             "analysis_metadata": {
                 "started_at": analysis_start_time,
                 "completed_at": analysis_end_time,
@@ -412,12 +393,8 @@ class PlatformEngine:
         }
 
     def _enrich_competitive_benchmarking(self, all_results: Dict[str, Any], inputs: Dict[str, Any],
-                                         competitor_data: Dict[str, Any], url_data: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Deepen every module result with a real competitive-benchmarking section.
-        All numbers are computed from live competitor research (or explicitly
-        labeled as heuristic when no measured data exists).
-        """
+                                         competitor_data: Dict[str, Any], url_data: Dict[str, Any]) -> tuple:
+        """Compute one competitive benchmark bundle and attach thin references to modules."""
         content = competitor_data.get("content_analysis", {}) or {}
         headings = competitor_data.get("content_headings", {}) or {}
         entities = competitor_data.get("competitor_entities", {}) or {}
@@ -448,6 +425,7 @@ class PlatformEngine:
             return round((current - avg) / avg * 100, 1)
 
         competitive_benchmark = {
+            "id": INTELLIGENCE_CONTEXT_ID,
             "module": "COMPETITIVE_BENCHMARKING",
             "data_source": "live_competitor_research",
             "methodology": "Compared analyzed URL against N=%d live competitors fetched from real SERP results (DuckDuckGo). Percentages are computed vs competitor averages." % n,
@@ -491,10 +469,12 @@ class PlatformEngine:
             },
             "serp_features_detected": serp_features,
             "related_query_serp_landscape": related_serp,
-            "heuristic_note": "(General industry guidance, unverified): Where competitor averages are unavailable, values are estimates, not measured benchmarks."
+            "heuristic_guidance": {
+                "data_source": "unverified_industry_heuristic",
+                "note": "Where competitor averages are unavailable, values are estimates, not measured benchmarks."
+            }
         }
 
-        # Attach a targeted competitive section to every module result
         module_focus = {
             "M01": ["serp_features_detected", "competitor_entity_themes", "competitor_content_benchmarks", "your_content_vs_competitors"],
             "M02": ["competitor_content_benchmarks", "competitor_heading_patterns", "your_content_vs_competitors"],
@@ -521,53 +501,18 @@ class PlatformEngine:
         for module_id, mr in all_results.items():
             if not isinstance(mr, dict) or mr.get("error"):
                 continue
-            focus_keys = module_focus.get(module_id, [])
-            section = {
-                "module": "COMPETITIVE_BENCHMARKING",
-                "data_source": "live_competitor_research",
+            mr["competitive_benchmark_ref"] = {
+                "context_id": INTELLIGENCE_CONTEXT_ID,
                 "competitors_analyzed": n,
-                "serp_results_reviewed": len(competitor_data.get("raw_serp_results", [])),
-                "methodology": "Compared analyzed URL against %d live competitors from real SERP results." % n,
+                "focus_keys": module_focus.get(module_id, []),
             }
-            for key in focus_keys:
-                if key in competitive_benchmark:
-                    section[key] = competitive_benchmark[key]
-            if len(section) > 3:
-                mr["competitive_benchmarking"] = section
 
-        # Attach live verified statistics to every module (real, sourced data)
-        live_stats = competitor_data.get("live_statistics", {}) or {}
-        stat_list = live_stats.get("statistics", []) or []
-        if stat_list:
-            stats_bundle = {
-                "module": "LIVE_VERIFIED_STATISTICS",
-                "data_source": "live_web_research",
-                "methodology": "Real statistics extracted from live search results; each stat is tied to a source URL. No numbers are fabricated.",
-                "total_statistics": len(stat_list),
-                "searched_queries": live_stats.get("searched_queries", []),
-                "statistics": stat_list[:18],
-            }
-            for module_id, mr in all_results.items():
-                if isinstance(mr, dict) and not mr.get("error"):
-                    mr["live_verified_statistics"] = stats_bundle
-                    da = mr.get("detailed_analysis")
-                    if isinstance(da, dict):
-                        da.setdefault("live_verified_statistics", stats_bundle)
-
-        # AI-crawler access audit (M18 expansion): retrieval bots vs training bots + llms.txt
         try:
             all_results = self._attach_ai_crawler_audit(all_results, inputs)
         except Exception:
             pass
-        # Enterprise competitive-intelligence depth (2026 AI-Search context, cited)
-        try:
-            all_results = self._attach_enterprise_intel(all_results, inputs, competitor_data, url_data)
-        except Exception:
-            pass
-        # Attach standard score benchmarks + per-module recommendation playbooks
         all_results = self._attach_benchmarks_and_playbooks(all_results)
-
-        return all_results
+        return all_results, competitive_benchmark
 
     def _attach_benchmarks_and_playbooks(self, all_results: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -659,34 +604,31 @@ class PlatformEngine:
             try:
                 rb = fetch_robots_txt(url, timeout=8)
                 body = (rb.get("content") or "")[:8000]
-                lowered = body.lower()
+                import urllib.robotparser
+                rp = urllib.robotparser.RobotFileParser()
+                rp.set_url(rb.get("url") or "")
+                rp.parse(body.splitlines())
                 per_bot = {}
                 for bot in self.AI_RETRIEVAL_BOTS + self.AI_TRAINING_BOTS:
-                    bl = bot.lower()
-                    # naive but honest: find bot token, check nearest disallow
-                    idx = lowered.find(bl)
-                    if idx == -1:
-                        per_bot[bot] = "not_listed (inherits default rules)"
-                    elif "disallow: /" in lowered[max(0, idx-400):idx+400].replace(" ", ""):
-                        per_bot[bot] = "possibly_blocked (verify)"
-                    else:
-                        per_bot[bot] = "not_blocked (no explicit disallow found)"
+                    per_bot[bot] = ("blocked_by_robots" if not rp.can_fetch(bot, url)
+                                    else "allowed_or_unlisted")
                 audit["robots_url"] = rb.get("url", "")
                 audit["robots_fetch_ok"] = bool(rb.get("ok"))
                 audit["per_bot"] = per_bot
                 blocked_retrieval = [b for b in self.AI_RETRIEVAL_BOTS
-                                     if per_bot.get(b, "").startswith("possibly")]
+                                     if per_bot.get(b) == "blocked_by_robots"]
                 audit["retrieval_blocked"] = blocked_retrieval
-                audit["verdict"] = ("BLOCKED_RETRIEVAL — fix robots.txt or vanish from AI search"
-                                    if blocked_retrieval else "RETRIEVAL_ALLOWED")
+                audit["verdict"] = ("RETRIEVAL_BLOCKED_FOR_ONE_OR_MORE_BOTS — verify in platform docs"
+                                    if blocked_retrieval else "RETRIEVAL_ALLOWED (no block detected)")
                 # llms.txt (hygiene only)
                 try:
                     from ..utils.security import safe_fetch as _sf
                     origin = base_origin(url)
                     ll = _sf(origin + "/llms.txt", timeout=8) if origin else {"ok": False}
                     audit["llms_txt_present"] = bool(ll.get("ok") and ll.get("html", "").strip())
-                    audit["llms_txt_note"] = ("Present (hygiene ok). No citation lift expected "
-                                              "(Shepard 131-expert survey: llms.txt +0.05; SE Ranking 300k: no correlation; 12k AI reqs: zero /llms.txt hits).")
+                    audit["llms_txt_note"] = ("Hygiene only. No citation lift expected; see "
+                                              "intelligence_context.research claim 'llms_txt_no_lift' "
+                                              "for source URLs and caveats.")
                 except Exception:
                     audit["llms_txt_present"] = "unknown"
             except Exception as e:
@@ -700,68 +642,68 @@ class PlatformEngine:
                 da.setdefault("ai_crawler_audit", audit)
         return all_results
 
-    def _attach_enterprise_intel(self, all_results: Dict[str, Any], inputs: Dict[str, Any],
-                                 competitor_data: Dict[str, Any],
-                                 url_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Enterprise-grade competitive context: longer, deeper, cited — never fabricated.
+    def _log_calibration_predictions(self, all_results, analysis_id):
+        from ..utils.calibration import record_prediction
+        for mid in HEURISTIC_MODULES:
+            mr = all_results.get(mid) or {}
+            if not isinstance(mr, dict):
+                continue
+            for key, value in mr.items():
+                if (isinstance(value, (int, float)) and not isinstance(value, bool)
+                        and "score" in key.lower()):
+                    try:
+                        record_prediction(mid, float(value), analysis_id, {"score_key": key})
+                    except Exception:
+                        pass
+                    break
 
-        All 2026 market numbers are third-party cited (source named inline), NOT
-        measured from this analysis. Measured values come only from live fetches
-        (competitor_data/url_data) and are labeled data_source=live_measurement.
-        """
-        n = max(1, competitor_data.get("competitors_analyzed", 0))
-        serp_n = len(competitor_data.get("raw_serp_results", []))
-        seed = inputs.get("seed_phrase", "")
-        intel = {
-            "module": "ENTERPRISE_COMPETITIVE_INTELLIGENCE",
-            "data_source": "mixed: live_measurement (this analysis) + cited_third_party_research (2026)",
-            "honesty_contract": ("Numbers tagged live_measurement were computed from pages fetched in "
-                                 "this run. Numbers tagged cited_research are 2026 industry studies, "
-                                 "included for context — they are NOT claims about your page."),
+    def _build_intelligence_context(self, inputs, competitor_data, url_data,
+                                    competitive_benchmark, all_results):
+        """One shared context object; modules reference it by ID instead of copying it."""
+        live_stats = competitor_data.get("live_statistics", {}) or {}
+        stat_list = live_stats.get("statistics", []) or []
+        stats_bundle = {
+            "module": "LIVE_VERIFIED_STATISTICS",
+            "data_source": "live_web_research",
+            "methodology": "Statistics extracted from live search results; each stat is tied to a source URL.",
+            "total_statistics": len(stat_list),
+            "searched_queries": live_stats.get("searched_queries", []),
+            "statistics": stat_list[:18],
+        }
+        research = _research.render_context(RESEARCH_FRESHNESS_DAYS)
+        verify = _research.verify_claims(RESEARCH_FRESHNESS_DAYS)
+        return {
+            "id": INTELLIGENCE_CONTEXT_ID,
+            "module": "INTELLIGENCE_CONTEXT",
+            "product": PRODUCT_NAME,
+            "data_source": "mixed: live_measurement (this run) + registry-backed cited_research",
+            "honesty_contract": (
+                "Numbers tagged live_measurement were computed from pages fetched in this run. "
+                "Numbers tagged cited_research come from research_claims.yml with a source URL "
+                "and a verification date; anything stale or unsourced is tagged unverified_context. "
+                "Third-party studies are context, not claims about your page."),
             "live_measurement": {
-                "competitors_analyzed": n,
-                "serp_results_reviewed": serp_n,
+                "competitors_analyzed": max(1, competitor_data.get("competitors_analyzed", 0)),
+                "serp_results_reviewed": len(competitor_data.get("raw_serp_results", [])),
                 "related_queries_researched": len(competitor_data.get("related_serp_research", {})),
                 "wikidata_ok": bool((competitor_data.get("wikidata_entity") or {}).get("ok")),
-                "live_statistics_found": len(((competitor_data.get("live_statistics") or {}).get("statistics")) or []),
+                "live_statistics_found": len(stat_list),
             },
-            "ai_search_2026_context_cited": {
-                "ai_overviews_scale": {"claim": "2.5B monthly users (Google I/O May 2026)",
-                                       "source": "Google I/O 2026 (cited)", "tag": "cited_research"},
-                "ai_mode_scale": {"claim": "1B users, doubling quarterly; queries 2-3x longer (~26 words)",
-                                  "source": "Google I/O 2026 (cited)", "tag": "cited_research"},
-                "fan_out": {"claim": "1 query -> up to 16 concurrent sub-queries; only ~38% of AIO cites from top-10 organic (Ahrefs 863k SERPs, Mar 2026); ~37% cited URLs outside top-100 for head query",
-                            "source": "Ahrefs Mar 2026 (cited)", "tag": "cited_research",
-                            "implication": "Rank #1 head term insufficient — cover fan-out sub-queries (see BRIEF_GENERATOR)."},
-                "zero_click": {"claim": "68.01% US zero-click Jan-Apr 2026 (SparkToro/Similarweb); AIO on 20-60% queries; pos-1 CTR -58% when AIO present (Ahrefs 300k kw)",
-                               "source": "SparkToro/Similarweb; Ahrefs (cited)", "tag": "cited_research",
-                               "counter": "Cited-in-AIO ≈2.3x CTR lift vs uncited; post-AIO clicks convert ~4.4x (cited). Track citation share, not just rank."},
-                "geo_retrieval_truth": {"claim": "4 separate retrieval systems, minimal overlap (Meriin Jun 2026: 28% domains in >1 engine; Prefer Sep 2026: 72.7% single-engine). Per-engine cite behavior differs (ChatGPT/Bing+Wiki, Claude/Brave+depth, Gemini/YouTube+Reddit, Perplexity/Sonar+volume). Princeton GEO quotes/stats help inclusion IF retrieved+sourced; C-SEO Bench: most edits neutral/negative on rank.",
-                                        "source": "Meriin Jun 2026; Prefer Sep 2026; Aggarwal KDD'24; C-SEO Bench NeurIPS'25 (all cited)", "tag": "cited_research",
-                                        "implication": "M02 is heuristic readiness, not a citation-rank simulator."},
-                "what_wins_mar2026": {"claim": "Original research/case studies +22% visibility; named authors; topical depth. Scaled AI (>800 pages, <15% human edit) -67% sessions (Lily Ray 340 domains). Brand mentions r=0.664 beat backlink count r=0.218 for AI visibility.",
-                                      "source": "Mar 2026 core-update analyses; Cyrus Shepard 131-expert survey (cited)", "tag": "cited_research"},
-            },
-            "competitor_vs_you": {
-                "target_word_count": url_data.get("word_count", 0),
-                "competitor_avg_words": ((competitor_data.get("content_analysis") or {}).get("word_count_stats") or {}).get("average", 0),
-                "competitor_p75_words": ((competitor_data.get("content_analysis") or {}).get("word_count_stats") or {}).get("percentile_75", 0),
-                "competitor_p90_words": ((competitor_data.get("content_analysis") or {}).get("word_count_stats") or {}).get("percentile_90", 0),
-                "tag": "live_measurement",
-            },
+            "competitive_benchmark": competitive_benchmark,
+            "live_verified_statistics": stats_bundle,
+            "research": research,
+            "research_verification": {k: v for k, v in verify.items() if k != "details"},
+            "ai_crawler_audit": (all_results.get("M18") or {}).get("ai_crawler_audit", {}),
             "plays": [
-                "Cover fan-outs: brief must include PAA + related-query subtopics (BRIEF_GENERATOR outline).",
-                "Earn off-domain corroboration: own domain is ~2.9% of cites (cited) — G2/Reddit/YouTube/press mentions + comparison tables (~2.5x cite rate, cited).",
-                "Ship ≥1 unfindable fact per page (proprietary stat/quote/case) with source link.",
-                "Keep retrieval allowed for OAI-SearchBot/ChatGPT-User/PerplexityBot/Claude-SearchBot (see M18 ai_crawler_audit); block training bots only if policy requires.",
-                "Transactional/comparison pages first (69% of transactional AI-Mode sessions still visit sites vs informational nuked — cited).",
+                "Cover fan-outs: include PAA and related-query subtopics in the brief outline.",
+                "Earn off-domain corroboration: mentions on third-party sites, not just backlinks.",
+                "Ship at least one unfindable fact per page (proprietary stat, quote or case) with a source link.",
+                "Keep retrieval bots allowed in robots.txt; block training bots only if policy requires.",
+                "Prioritise transactional and comparison pages where clicks still survive answer engines.",
             ],
-            "seed": seed,
+            "seed": inputs.get("seed_phrase", ""),
+            "target_locale": inputs.get("locale", "en-US"),
         }
-        for mid, mr in all_results.items():
-            if isinstance(mr, dict) and not mr.get("error"):
-                mr.setdefault("enterprise_intelligence", intel)
-        return all_results
 
     def _fetch_competitor_data(self, inputs: Dict, progress_callback=None) -> Dict[str, Any]:
         """
@@ -771,6 +713,7 @@ class PlatformEngine:
         seed_phrase = inputs.get("seed_phrase", "")
         entity = inputs.get("primary_entity", "")
         secondary_keywords = inputs.get("secondary_keywords", [])
+        locale = inputs.get("locale", "en-US")
         
         competitor_data = {
             "competitors_analyzed": 0,
@@ -795,7 +738,7 @@ class PlatformEngine:
         try:
             try:
                 from ..utils.serp_provider import serp_fetch as _serp_fetch
-                serp_result = _serp_fetch(seed_phrase, num=10)
+                serp_result = _serp_fetch(seed_phrase, num=10, locale=locale)
             except Exception:
                 serp_result = web_search(seed_phrase, num=10)
             if serp_result.get("ok"):
@@ -843,7 +786,7 @@ class PlatformEngine:
 
             # 4. Extra live competitive research: SERP features + multiple query rounds
             try:
-                competitor_data["serp_features"] = get_serp_features_realtime(seed_phrase)
+                competitor_data["serp_features"] = get_serp_features_realtime(seed_phrase, locale=locale)
             except Exception as e:
                 competitor_data["serp_features"] = {"error": str(e)}
         else:

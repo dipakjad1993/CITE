@@ -1,6 +1,6 @@
 {
-  "platform": "Intent, Entity & Semantic Intelligence Platform",
-  "version": "1.0.0",
+  "platform": "CITE — Content Intelligence, Tracking & Extraction",
+  "version": "3.0.0-enterprise",
   "modules": {
     "M01": "Real-Time SERP & Knowledge Graph Parsing",
     "M02": "Multi-Engine GEO & AEO Simulator",
@@ -22,7 +22,8 @@
     "M18": "Indexing Pipeline & Server Log Sentinel",
     "M19": "Global Localization & Hreflang Entity Synchronizer",
     "M20": "Digital PR & Knowledge Graph Entity Alignment Engine",
-    "M21": "Rendering & DOM Efficiency Inspector"
+    "M21": "Rendering & DOM Efficiency Inspector",
+    "M22": "Live LLM Citation Tester"
   },
   "supported_locales": ["en-US", "en-GB", "en-AU", "en-CA", "en-IN", "de-DE", "fr-FR", "ja-JP", "zh-CN", "es-ES", "pt-BR"],
   "cdn_providers": ["cloudflare", "fastly", "akamai", "cloudfront"],

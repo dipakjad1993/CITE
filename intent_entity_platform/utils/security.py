@@ -2,13 +2,13 @@
 Enterprise security utilities: SSRF guard, rate limiting, validation, safe fetch.
 Stdlib only. Thread-safe.
 """
+import http.client
 import ipaddress
 import re
 import socket
-import threading
+import ssl
 import time
 import urllib.parse
-import urllib.request
 from typing import Dict, Tuple
 
 _BLOCKED_HOSTNAMES = {
@@ -135,91 +135,179 @@ def is_url_allowed(url: str) -> Tuple[bool, str]:
         return False, f"DNS resolution failed: {e}"
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+class _PinnedHTTPS(http.client.HTTPSConnection):
+    """HTTPS connection to a pinned IP while keeping TLS SNI on the original host."""
+
+    def __init__(self, ip, port, sni, timeout, context):
+        super().__init__(ip, port, timeout=timeout, context=context)
+        self._sni = sni
+
+    def connect(self):
+        self.sock = socket.create_connection(
+            (self.host, self.port), self.timeout, self.source_address)
+        if self._tunnel_host:
+            self._tunnel()
+            self.sock = self._context.wrap_socket(
+                self.sock, server_hostname=self._tunnel_host)
+        else:
+            self.sock = self._context.wrap_socket(self.sock, server_hostname=self._sni)
+
+
+def _pinned_ip(host: str, port: int):
+    """Resolve once and return the first address that passes the same SSRF check."""
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except Exception:
         return None
+    for _, _, _, _, sockaddr in infos:
+        ip = sockaddr[0]
+        probe = f"http://[{ip}]/" if ":" in ip else f"http://{ip}/"
+        ok, _ = is_url_allowed(probe)
+        if ok:
+            return ip
+    return None
 
 
 def safe_fetch(url: str, timeout: int = 15, max_bytes: int = MAX_FETCH_BYTES,
                extra_headers: Dict = None) -> Dict:
-    """SSRF-guarded fetch with redirect cap + size cap. Returns dict like fetch_page."""
+    """SSRF-guarded fetch: every hop is re-validated and the checked IP is pinned."""
+    def _blocked(reason, status=None, final=None, headers=None):
+        return {"ok": False, "url": url, "html": "", "status": status,
+                "final_url": final, "headers": headers or {}, "error": reason}
+
     allowed, reason = is_url_allowed(url)
     if not allowed:
-        return {"ok": False, "url": url, "html": "", "status": None,
-                "final_url": None, "headers": {}, "error": f"SSRF blocked: {reason}"}
-    hdrs = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ContentIntelligence/2.0",
+        return _blocked(f"SSRF blocked: {reason}")
+
+    hdrs = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ContentIntelligence/3.0",
             "Accept": "text/html,application/xhtml+xml,*/*"}
     if extra_headers:
         hdrs.update(extra_headers)
-    # Manual redirect loop so we can re-validate each hop
+
     current = url
     headers_out: Dict = {}
     status = None
+    conn = None
+    for _ in range(MAX_REDIRECTS + 1):
+        allowed, reason = is_url_allowed(current)
+        if not allowed:
+            return _blocked(f"SSRF blocked on redirect: {reason}", status, current, headers_out)
+        parsed = urllib.parse.urlparse(current)
+        scheme = parsed.scheme
+        host = parsed.hostname
+        port = parsed.port or (443 if scheme == "https" else 80)
+        ip = _pinned_ip(host, port)
+        if not ip:
+            return _blocked("SSRF blocked: no public IP for host", status, current, headers_out)
+        path = urllib.parse.urlunparse(("", "", parsed.path or "/", parsed.params,
+                                        parsed.query, ""))
+        request_headers = dict(hdrs)
+        default_port = (scheme == "https" and port == 443) or (scheme == "http" and port == 80)
+        request_headers["Host"] = host if default_port else f"{host}:{port}"
+        try:
+            if scheme == "https":
+                conn = _PinnedHTTPS(ip, port, host, timeout, ssl.create_default_context())
+            else:
+                conn = http.client.HTTPConnection(ip, port, timeout=timeout)
+            conn.request("GET", path, headers=request_headers)
+            resp = conn.getresponse()
+            status = int(getattr(resp, "status", 0) or 0)
+            headers_out = dict(resp.getheaders())
+            location = resp.getheader("Location", "")
+            if status in (301, 302, 303, 307, 308):
+                conn.close()
+                conn = None
+                if not location:
+                    return _blocked("redirect without Location", status, current, headers_out)
+                current = urllib.parse.urljoin(current, location)
+                continue
+            raw = resp.read(max_bytes + 1)
+            conn.close()
+            conn = None
+            html = raw[:max_bytes].decode("utf-8", errors="ignore")
+            return {"ok": True, "url": url, "html": html, "status": status,
+                    "final_url": current, "headers": headers_out, "error": None}
+        except Exception as e:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            return _blocked(str(e)[:300], status, current, headers_out)
+    return _blocked("too many redirects (max 3)", status, current, headers_out)
+
+
+# ---- Rate limiting (SQLite-backed so every gunicorn worker shares counters) ----
+_RATE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS rate_limits(
+  key TEXT PRIMARY KEY, start REAL NOT NULL, count INTEGER NOT NULL);
+"""
+
+
+def _rate_con():
     try:
-        opener = urllib.request.build_opener(_NoRedirect)
-        for _ in range(MAX_REDIRECTS + 1):
-            allowed, reason = is_url_allowed(current)
-            if not allowed:
-                return {"ok": False, "url": url, "html": "", "status": status,
-                        "final_url": current, "headers": headers_out,
-                        "error": f"SSRF blocked on redirect: {reason}"}
-            req = urllib.request.Request(current, headers=hdrs)
-            try:
-                resp = opener.open(req, timeout=timeout)
-                status = getattr(resp, "status", 200)
-                headers_out = dict(resp.headers.items())
-                raw = resp.read(max_bytes + 1)
-                if len(raw) > max_bytes:
-                    raw = raw[:max_bytes]
-                html = raw.decode("utf-8", errors="ignore")
-                return {"ok": True, "url": url, "html": html, "status": status,
-                        "final_url": resp.geturl(), "headers": headers_out, "error": None}
-            except urllib.error.HTTPError as e:
-                if e.code in (301, 302, 303, 307, 308):
-                    loc = e.headers.get("Location", "")
-                    if not loc:
-                        return {"ok": False, "url": url, "html": "", "status": e.code,
-                                "final_url": current, "headers": dict(e.headers.items()),
-                                "error": "redirect without Location"}
-                    current = urllib.parse.urljoin(current, loc)
-                    status = e.code
-                    continue
-                return {"ok": False, "url": url, "html": "", "status": e.code,
-                        "final_url": current, "headers": dict(e.headers.items()),
-                        "error": f"HTTP {e.code}"}
-        return {"ok": False, "url": url, "html": "", "status": status,
-                "final_url": current, "headers": headers_out, "error": "too many redirects (max 3)"}
-    except Exception as e:
-        return {"ok": False, "url": url, "html": "", "status": status,
-                "final_url": current, "headers": headers_out, "error": str(e)[:300]}
-
-
-# ---- Rate limiting (in-memory token bucket per IP+endpoint) ----
-_RATE_STORE: Dict[str, Dict] = {}
-_RATE_LOCK = threading.Lock()
+        from .persistence import _con
+    except ImportError:
+        from persistence import _con
+    con = _con()
+    con.executescript(_RATE_SCHEMA)
+    return con
 
 
 def check_rate_limit(ip: str, endpoint: str, limit: int, window_s: int) -> Tuple[bool, str]:
-    """Return (allowed, message). Thread-safe fixed-window counter."""
-    now = time.time()
-    key = f"{ip}:{endpoint}"
-    with _RATE_LOCK:
-        rec = _RATE_STORE.get(key)
-        if not rec or now - rec.get("start", 0) > window_s:
-            _RATE_STORE[key] = {"start": now, "count": 1}
+    """Return (allowed, message). Multi-process safe fixed-window counter."""
+    key = f"{str(ip)[:64]}:{str(endpoint)[:64]}"
+    con = _rate_con()
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        row = con.execute(
+            "SELECT start, count FROM rate_limits WHERE key=?", (key,)).fetchone()
+        now = time.time()
+        if not row or now - float(row[0]) > window_s:
+            con.execute("REPLACE INTO rate_limits(key,start,count) VALUES(?,?,?)",
+                        (key, now, 1))
+            con.commit()
             return True, "ok"
-        if rec["count"] >= limit:
-            retry = int(window_s - (now - rec["start"]))
+        if int(row[1]) >= limit:
+            retry = max(1, int(window_s - (now - float(row[0]))))
+            con.commit()
             return False, f"Rate limit exceeded ({limit}/{window_s}s). Retry in {retry}s."
-        rec["count"] += 1
+        con.execute("UPDATE rate_limits SET count=count+1 WHERE key=?", (key,))
+        con.commit()
         return True, "ok"
+    except Exception:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        return False, "Rate limiter unavailable; retry shortly"
+    finally:
+        con.close()
 
 
-def validate_json_dict(data, max_keys: int = 200) -> Tuple[bool, str]:
+def _too_deep(value, level: int, max_depth: int, max_items: int) -> bool:
+    if level > max_depth:
+        return True
+    if isinstance(value, dict):
+        if len(value) > max_items:
+            return True
+        return any(_too_deep(v, level + 1, max_depth, max_items)
+                   for v in value.values())
+    if isinstance(value, (list, tuple)):
+        if len(value) > max_items:
+            return True
+        return any(_too_deep(v, level + 1, max_depth, max_items) for v in value)
+    return False
+
+
+def validate_json_dict(data, max_keys: int = 200, max_depth: int = 12,
+                       max_items: int = 5000) -> Tuple[bool, str]:
     if data is None:
         return False, "No JSON data received"
     if not isinstance(data, dict):
         return False, "JSON body must be an object"
     if len(data) > max_keys:
         return False, "JSON body too large"
+    if _too_deep(data, 0, max_depth, max_items):
+        return False, "JSON body too deeply nested or too many items"
     return True, "ok"

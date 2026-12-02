@@ -6,7 +6,7 @@ Each module returns the `ModuleResult` contract (`module`, `module_name`, `statu
 Live SERP features, ranking results, entity graph, knowledge-panel readiness. Key outputs: `live_serp_results`, `serp_features`, `paa_clusters`, `entity_graph`, `topical_authority_score`, `knowledge_panel_ready`, `featured_snippet_ready`, `ai_overview_ready`. Live: DuckDuckGo SERP + PAA, Wikidata Q-ID (`wikidata_verified`).
 
 ## M02 — GEO & AEO Simulator
-Per-engine readiness (AI Overview, ChatGPT, Perplexity, Gemini). Key outputs: `geo_readiness_score`, `engine_specific_strategies`, `answer_triggers`, `citation_gap_analysis`, `statistic_density`. Heuristic estimate (labeled) over live page signals.
+Per-engine readiness (AI Overview, ChatGPT, Perplexity, Gemini). Key outputs: `geo_readiness_score`, `engine_specific_strategies`, `answer_triggers`, `citation_gap_analysis`, `statistic_density`. Heuristic estimate (labeled) over live page signals. Predictions are logged for calibration (`/api/calibration/M02`).
 
 ## M03 — Semantic Structure & Schema
 Heading hierarchy, semantic HTML, 40–60-word answer-block extractability. Key outputs: `heading_hierarchy_score`, `direct_answer_blocks`, `schema_coverage_analysis`, `recommended_schemas`. Live: real H1/H2/word/schema signals.
@@ -60,7 +60,7 @@ Indexing readiness, robots/sitemap checks, crawl budget, IndexNow payload. Live:
 Locale detection, hreflang set, entity mapping, translation priorities. The single wired engine (`LocalizationSyncEngine`); honest `NO_URL_DATA` without a fetched page.
 
 ## M20 — Digital PR Engine
-Pitch angles, outlet discovery, author-trust verification, Knowledge-Graph alignment. Live: outlets covering the topic + Wikidata lookup; `/api/offsite_authority` adds Wikipedia gap + Reddit/Quora/YouTube/podcast + tier-1 likelihood.
+Pitch angles, outlet discovery, author-trust verification, Knowledge-Graph alignment. Live: outlets covering the topic + Wikidata lookup; `/api/offsite_authority` adds Wikipedia gap + Reddit/Quora/YouTube/podcast + tier-1 likelihood and a `mention_coverage` KPI (proxy, not a probability).
 
 ## M21 — DOM Inspector
 DOM size/depth, resources, layout-shift risk, weight estimates, prioritized optimizations. Live: image/script/lazy-load/dimension audits.

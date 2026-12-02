@@ -7,3 +7,13 @@ preview_report.pdf
 server.log*
 mail_config.json
 .env
+.env.*
+*.pem
+*.key
+credentials*.json
+*.pdf
+*.log
+screenshots/
+docs/
+tests
+.github/

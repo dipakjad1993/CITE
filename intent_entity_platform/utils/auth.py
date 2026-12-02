@@ -63,6 +63,8 @@ def resolve_workspace() -> Tuple[str, bool, str]:
 def require_key(fn):
     @wraps(fn)
     def inner(*a, **kw):
+        if request.method == 'OPTIONS':
+            return fn(*a, **kw)
         ws, ok, err = resolve_workspace()
         if not ok:
             try:
@@ -74,6 +76,12 @@ def require_key(fn):
         request.environ["workspace"] = ws
         return fn(*a, **kw)
     return inner
+
+
+def workspace_rate_limit(workspace: str, endpoint: str, limit: int,
+                         window_s: int) -> Tuple[bool, str]:
+    from .security import check_rate_limit
+    return check_rate_limit(f"ws:{workspace}", endpoint, limit, window_s)
 
 
 def api_key_hash(key: str) -> str:

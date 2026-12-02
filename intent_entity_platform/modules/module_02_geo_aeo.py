@@ -4,6 +4,7 @@ Analyzes how generative engines (ChatGPT, Gemini, Perplexity) answer queries aro
 """
 import re
 import json
+from datetime import datetime
 from typing import List, Dict, Any, Optional
 from ..utils.text_analytics import (
     tokenize_words, extract_keyphrases, cosine_similarity,
@@ -178,7 +179,7 @@ class GEOAEOSimulator:
             },
             "recommendations_based_on_real_competitors": recommendations,
             "data_source": "live_competitor_page_analysis",
-            "fetch_timestamp": datetime.now().isoformat() if 'datetime' in dir() else "N/A"
+            "fetch_timestamp": datetime.now().isoformat()
         }
 
     def _analyze_url_geo_readiness(self, url_data: Dict, seed_phrase: str, primary_entity: str) -> Dict[str, Any]:

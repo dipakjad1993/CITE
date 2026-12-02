@@ -86,4 +86,21 @@ curl http://localhost:5000/api/auth/status        # auth mode + workspaces
 curl "http://localhost:5000/api/progress/<analysis_id>"
 ```
 
-Rate limits (per IP): analyze 20/hr · PDF 10/hr · OTP 5/hr · LLM test 10/hr. Auth: send `X-API-Key` when `ENTERPRISE_API_KEYS` is set.
+Rate limits are SQLite-backed and shared across workers: analyze 20/hr · PDF 10/hr · OTP 5/hr · LLM test 10/hr. Auth is enforced by a global `before_request` guard when `ENTERPRISE_API_KEYS` is set: send `X-API-Key` on every non-public endpoint. `TRUSTED_PROXIES=1` makes `ProxyFix` parse forwarding headers; never expose the app to untrusted proxies with that setting.
+
+## Async jobs, research, metrics, calibration
+```bash
+curl -X POST http://localhost:5000/api/analyze_async -H "Content-Type: application/json" \
+  -d '{"seed":"best CRM","entity":"CRM"}'                 # → job_id + status_url
+curl http://localhost:5000/api/jobs/<job_id>
+python -m intent_entity_platform.jobs_worker              # run the worker
+curl http://localhost:5000/api/research/status            # claim freshness + source URLs
+curl http://localhost:5000/api/metrics                    # Prometheus text
+curl "http://localhost:5000/api/calibration/M02?score=82" # calibrated score or INSUFFICIENT_DATA
+curl -X POST http://localhost:5000/api/calibration/prediction -H "Content-Type: application/json" \
+  -d '{"module":"M02","score":82,"analysis_id":"an_123"}'
+curl -X POST http://localhost:5000/api/calibration/outcome -H "Content-Type: application/json" \
+  -d '{"prediction_id":"<id>","observed":0.31,"metric":"citation_rate"}'
+```
+
+Every analysis response now includes a single `intelligence_context` with `research` claims (each tagged `cited_research` or `unverified_context`), `competitive_benchmark`, `live_verified_statistics`, and `research_verification`. Module results carry `intelligence_context_id` instead of a duplicated copy.

@@ -856,14 +856,15 @@ def analyze_competitor_links(competitors: List[Dict]) -> Dict[str, Any]:
     }
 
 
-def get_serp_features_realtime(query: str) -> Dict[str, Any]:
+def get_serp_features_realtime(query: str, locale: str = "en-US") -> Dict[str, Any]:
     """
     Detect real SERP features from live search results.
     Returns detected features like featured snippets, PAA, knowledge panels, etc.
     """
     result = web_search(query, num=10)
     if not result.get("ok"):
-        return {"ok": False, "error": result.get("error", "Search failed"), "features_detected": []}
+        return {"ok": False, "error": result.get("error", "Search failed"), "features_detected": [],
+            "requested_locale": locale, "effective_locale": "global/undisclosed"}
     
     results = result.get("results", [])
     features_detected = []
@@ -931,6 +932,9 @@ def get_serp_features_realtime(query: str) -> Dict[str, Any]:
         "query": query,
         "results_count": len(results),
         "features_detected": features_detected,
+        "requested_locale": locale,
+        "effective_locale": result.get("effective_locale", "global/undisclosed"),
+        "locale_note": result.get("locale_note", ""),
         "feature_names": [f["feature"] for f in features_detected],
         "top_10_urls": [{"position": r.get("position"), "title": r.get("title"), "url": r.get("url")} for r in results[:10]],
         "top_10_domains": list(set([base_origin(r.get("url", "")).replace("https://", "").replace("http://", "") for r in results[:10]])),

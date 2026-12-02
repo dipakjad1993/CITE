@@ -1,5 +1,5 @@
 """
-Per-module recommendation playbooks for all 21 modules.
+Per-module recommendation playbooks for all 22 modules.
 
 Each playbook gives, AFTER the analysis output:
 - what_to_do      : concrete actions
@@ -594,7 +594,7 @@ def get_playbook(module_id: str) -> Dict[str, Any]:
             "On a regular review cadence (monthly/quarterly).",
         ],
         "tools_to_use": [
-            {"tool": "This platform", "use": "Re-run the 21-module analysis to measure improvement."},
+            {"tool": "This platform", "use": "Re-run the 22-module analysis to measure improvement."},
             {"tool": "Search Console / analytics", "use": "Verify ranking and engagement outcomes."},
         ],
         "ab_test_plan": {

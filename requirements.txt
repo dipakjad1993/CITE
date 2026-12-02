@@ -7,9 +7,7 @@ lxml>=5.0.0
 tldextract>=5.0.0
 validators>=0.22.0
 python-dateutil>=2.8.2
-numpy>=1.26.0
-scikit-learn>=1.3.0
-sentence-transformers>=2.2.0
+PyYAML>=6.0.1
 # Prod serve (pick one per OS):
 # linux (docker): gunicorn>=22.0.0
 # windows: waitress>=3.0.0

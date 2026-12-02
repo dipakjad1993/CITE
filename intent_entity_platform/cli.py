@@ -1,6 +1,5 @@
-"""
-CLI Interface for the Intent, Entity & Semantic Intelligence Platform.
-"""
+"""CLI interface for CITE — Content Intelligence, Tracking & Extraction."""
+from .constants import PRODUCT_LONG_NAME, PRODUCT_NAME, APP_VERSION, TOTAL_MODULES
 import sys
 import os
 import json
@@ -57,7 +56,7 @@ def progress_callback(module_id, module_name, status):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Intent, Entity & Semantic Intelligence Platform - 21-Module Content Analysis Engine",
+        description=f"{PRODUCT_LONG_NAME} - {TOTAL_MODULES}-Module Content Analysis Engine",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
@@ -88,8 +87,8 @@ Examples:
     args = parser.parse_args()
 
     print("\n" + "=" * 70)
-    print("  INTENT, ENTITY & SEMANTIC INTELLIGENCE PLATFORM")
-    print("  21-Module Content Analysis Engine v1.0")
+    print(f"  {PRODUCT_LONG_NAME}")
+    print(f"  {TOTAL_MODULES}-Module Content Analysis Engine {APP_VERSION}")
     print("=" * 70)
     print(f"\nSeed Keyword: {args.seed}")
     print(f"Primary Entity: {args.entity}")
@@ -109,7 +108,7 @@ Examples:
         sys.exit(1)
 
     engine = PlatformEngine()
-    print("Executing 21-module analysis pipeline...")
+    print(f"Executing {TOTAL_MODULES}-module analysis pipeline...")
     print()
 
     cb = None if args.quiet else progress_callback

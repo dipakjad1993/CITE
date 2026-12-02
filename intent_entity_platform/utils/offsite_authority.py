@@ -92,6 +92,28 @@ def mention_scan(entity: str, seed: str = "") -> Dict[str, Any]:
             "checked_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
 
 
+def mention_coverage(mentions: Dict[str, Any]) -> Dict[str, Any]:
+    """First-class mention-coverage KPI; a proxy, never a probability."""
+    surfaces = mentions.get("per_surface", {}) or {}
+    present = [name for name, value in surfaces.items()
+               if isinstance(value, dict) and value.get("hits", 0) > 0]
+    total = len(surfaces)
+    return {
+        "surfaces_with_mentions": present,
+        "surfaces_total": total,
+        "coverage_ratio": round(len(present) / total, 2) if total else 0,
+        "total_hits": mentions.get("total_hits", 0),
+        "primary_signal": True,
+        "research_context": {
+            "claim_id": "mention_coverage_naming",
+            "tag": "cited_research",
+            "source": "https://www.sourcesignal.ai/research/backlinks-are-not-mentions",
+        },
+        "method_note": ("Surface coverage is a proxy for the cited study's 'pages AI cites that "
+                        "mention the brand'. It is not a probability and not a guarantee."),
+    }
+
+
 def authority_graph(entity: str, seed: str = "", brand: str = "") -> Dict[str, Any]:
     wiki = wikipedia_gap(entity or brand or seed)
     mentions = mention_scan(entity or brand or seed, seed)
@@ -112,8 +134,11 @@ def authority_graph(entity: str, seed: str = "", brand: str = "") -> Dict[str, A
         "tier": "STRONG" if score >= 70 else "EMERGING" if score >= 40 else "WEAK",
         "wikipedia": wiki,
         "mentions": mentions,
-        "cited_research": {"note": "2026 studies: ~60% of GEO citations resolve off-site (brand mentions > backlinks).",
-                           "confidence": "cited_research_industry_studies"},
+        "mention_coverage": mention_coverage(mentions),
+        "cited_research": {"note": "Off-site mentions track AI visibility more closely than backlink counts.",
+                           "confidence": "cited_research_industry_studies",
+                           "claims": ["brand_mentions_correlation", "reddit_mentions_correlation",
+                                      "mention_coverage_naming"]},
         "next_actions": _next(score, wiki, mentions),
     }
 

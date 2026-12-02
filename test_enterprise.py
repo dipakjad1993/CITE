@@ -4,10 +4,17 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent))
 
 import server as srv
 from intent_entity_platform.utils import security as sec
+
+
+@pytest.fixture(autouse=True)
+def _reset_volatile_state():
+    srv._pst.reset_volatile()
 
 
 def _client():

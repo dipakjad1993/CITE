@@ -5,6 +5,7 @@ Transforms all 21 module outputs into actionable blueprints.
 import json
 from typing import List, Dict, Any
 from datetime import datetime
+from ..constants import PRODUCT_NAME, PRODUCT_LONG_NAME, APP_VERSION, TOTAL_MODULES
 
 
 class OutputPipeline:
@@ -34,13 +35,14 @@ class OutputPipeline:
     def _generate_metadata(self, inputs: Dict) -> Dict[str, Any]:
         return {
             "generated_at": datetime.now().isoformat(),
-            "platform": "Intent, Entity & Semantic Intelligence Platform",
-            "version": "1.0.0",
+            "platform": PRODUCT_LONG_NAME,
+            "product": PRODUCT_NAME,
+            "version": APP_VERSION,
             "session_id": inputs.get("session_id", ""),
             "target_entity": inputs.get("primary_entity", ""),
             "target_query": inputs.get("seed_phrase", ""),
             "target_locale": inputs.get("locale", "en-US"),
-            "modules_executed": 21
+            "modules_executed": TOTAL_MODULES
         }
 
     def _generate_editorial_blueprint(self, results: Dict, inputs: Dict) -> Dict[str, Any]:
@@ -186,7 +188,7 @@ class OutputPipeline:
             "M10": "csr_simulation", "M11": "rag_testing", "M12": "brand_compliance",
             "M13": "schema_generation", "M14": "intent_bounce", "M15": "content_decay",
             "M16": "cdn_edge", "M17": "ab_testing", "M18": "indexing_sentinel",
-            "M19": "localization", "M20": "digital_pr", "M21": "dom_inspection",
+            "M19": "localization", "M20": "digital_pr",             "M21": "dom_inspection", "M22": "live_llm_citation",
         }
         for module_id, mname in module_names.items():
             mr = results.get(module_id, {})
@@ -197,27 +199,25 @@ class OutputPipeline:
             else:
                 module_health[mname] = f"Module {module_id[1:]} no output"
 
-        # Real competitive landscape from live competitor research (M01 benchmarking)
+        cb = (inputs.get("intelligence_context") or {}).get("competitive_benchmark", {}) or {}
         competitive_landscape = {}
-        for mid, mr in results.items():
-            if not isinstance(mr, dict):
-                continue
-            cb = mr.get("competitive_benchmarking", {}) or {}
-            if cb.get("competitors_analyzed"):
-                competitive_landscape = {
-                    "competitors_analyzed": cb.get("competitors_analyzed", 0),
-                    "serp_results_reviewed": cb.get("serp_results_reviewed", 0),
-                    "your_content_vs_competitors": cb.get("your_content_vs_competitors", {}),
-                    "competitor_content_benchmarks": cb.get("competitor_content_benchmarks", {}),
-                    "content_gaps_vs_competitors": cb.get("content_gaps_vs_competitors", []),
-                    "competitor_entity_themes": cb.get("competitor_entity_themes", []),
-                    "serp_features_detected": cb.get("serp_features_detected", {}),
-                }
-                break
+        if cb.get("competitors_analyzed"):
+            competitive_landscape = {
+                "context_id": cb.get("id", ""),
+                "competitors_analyzed": cb.get("competitors_analyzed", 0),
+                "serp_results_reviewed": cb.get("serp_results_reviewed", 0),
+                "your_content_vs_competitors": cb.get("your_content_vs_competitors", {}),
+                "competitor_content_benchmarks": cb.get("competitor_content_benchmarks", {}),
+                "content_gaps_vs_competitors": cb.get("content_gaps_vs_competitors", []),
+                "competitor_entity_themes": cb.get("competitor_entity_themes", []),
+                "serp_features_detected": cb.get("serp_features_detected", {}),
+            }
 
         return {
             "section": "EXECUTIVE SUMMARY",
-            "total_modules_executed": len(results),
+            "total_modules_executed": sum(
+                1 for r in results.values()
+                if isinstance(r, dict) and not r.get("error")),
             "critical_issues_count": len(critical_issues),
             "high_priority_count": len(high_priority),
             "total_recommendations": len(all_recommendations),
@@ -237,7 +237,7 @@ class OutputPipeline:
         """Export human-readable summary."""
         lines = []
         lines.append("=" * 80)
-        lines.append("INTENT, ENTITY & SEMANTIC INTELLIGENCE PLATFORM - CONTENT BLUEPRINT")
+        lines.append(f"{PRODUCT_LONG_NAME.upper()} - CONTENT BLUEPRINT")
         lines.append("=" * 80)
         meta = blueprint.get("blueprint_metadata", {})
         lines.append(f"\nGenerated: {meta.get('generated_at', '')}")

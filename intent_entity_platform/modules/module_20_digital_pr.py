@@ -6,6 +6,7 @@ import re
 import urllib.parse
 from typing import List, Dict, Any
 from ..utils.web_data import search_wikidata, web_search
+from ..utils.offsite_authority import authority_graph as _authority_graph
 
 
 class DigitalPREngine:
@@ -39,6 +40,14 @@ class DigitalPREngine:
         pr_opportunities = self._identify_pr_opportunities(content or url_page_text, entity)
         entity_linking = self._build_entity_linking_strategy(entity, inputs)
         authority_signals = self._assess_authority_signals(inputs)
+        try:
+            mention_coverage = _authority_graph(
+                entity, str(inputs.get("seed_phrase", "")),
+                str((inputs.get("brand") or {}).get("name", ""))
+            ).get("mention_coverage", {})
+        except Exception:
+            mention_coverage = {"status": "NOT_MEASURED",
+                                "measure_via": "/api/offsite_authority"}
 
         return {
             "module": self.module_id,
@@ -53,6 +62,7 @@ class DigitalPREngine:
             "pr_opportunities": pr_opportunities,
             "entity_linking_strategy": entity_linking,
             "authority_signal_assessment": authority_signals,
+            "mention_coverage": mention_coverage,
             "recommendations": self._generate_recommendations(kg_alignment, author_trust, pr_opportunities),
             "implementation_steps": [
                 "Step 1: Verify the primary entity exists on Wikidata, Wikipedia, and Google Knowledge Graph",

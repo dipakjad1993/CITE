@@ -1,5 +1,5 @@
 """
-Complete Input Framework for the Intent, Entity & Semantic Intelligence Platform.
+Input framework for CITE — Content Intelligence, Tracking & Extraction.
 Handles all 8 input categories with full validation and normalization.
 """
 import json

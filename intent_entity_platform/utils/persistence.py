@@ -230,5 +230,20 @@ def audit_add(actor: str, action: str, detail: str = "") -> None:
         con.close()
 
 
+def reset_volatile() -> None:
+    """Clear transient state (tests and local reset command only)."""
+    con = _con()
+    try:
+        names = {row[0] for row in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        for table in ("otp", "rate_limits", "jobs", "calibration_predictions",
+                      "calibration_outcomes", "shares", "progress"):
+            if table in names:
+                con.execute("DELETE FROM %s" % table)
+        con.commit()
+    finally:
+        con.close()
+
+
 def db_path() -> str:
     return str(_DB_PATH)

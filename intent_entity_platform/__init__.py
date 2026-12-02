@@ -1,2 +1,2 @@
-"""Intent, Entity & Semantic Intelligence Platform"""
-__version__ = "1.0.0"
+"""CITE — Content Intelligence, Tracking & Extraction."""
+from .constants import APP_VERSION as __version__
